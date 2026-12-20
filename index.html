@@ -35,7 +35,7 @@
     .toggle button { flex: 1; font-weight: 600; }
     input[type="file"], input[type="text"] { width: 100%; padding: 10px; border-radius: 10px; border: 1px solid var(--border); background: #0e1529; color: var(--text); margin-top: 6px; }
     .timeline { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-    .event { display: flex; justify-content: space-between; align-items: center; padding: 9px 12px; border-radius: 9px; background: #0e1529; border-left: 3px solid var(--accent); font-size: 0.88rem; }
+    .event { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 9px; background: #0e1529; border-left: 3px solid var(--accent); font-size: 0.88rem; }
     .event.ambient { border-left-color: var(--warn); }
     .event.fusion { border-left-color: var(--ok); }
     .out-box { background: #0e1529; border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-top: 10px; font-size: 0.9rem; }
@@ -50,7 +50,7 @@
         <h1>AuraLogic — Context-Aware Audio Reasoning</h1>
         <div class="muted">PS-06 • Hybrid Dual-Stream Pipeline (pyannote 3.1 + Whisper-large-v3-turbo + AST/BEATs → Qwen2-Audio-7B-Instruct)</div>
       </div>
-      <div class="badge">Team AuraLogic • AICUXORA 2027</div>
+      <div class="badge" id="backendBadge">Team AuraLogic • AICUXORA 2027</div>
     </header>
 
     <div class="grid">
@@ -62,7 +62,7 @@
           <button onclick="selectScenario('support', this)">📞 Support Call QA (Escalation + Interruptions)</button>
         </div>
 
-        <label class="muted">Or upload any local .wav / .mp3 clip (runs frontend simulation):</label>
+        <label class="muted">Or upload any local .wav / .mp3 clip (uses FastAPI backend when running):</label>
         <input type="file" id="audioFile" accept="audio/*" />
 
         <div style="margin-top: 14px;">
@@ -78,7 +78,7 @@
 
         <div style="margin-top: 18px;">
           <label class="muted">Ask a follow-up question:</label>
-          <input type="text" id="question" placeholder="e.g., What should the operator do immediately?" />
+          <input type="text" id="question" placeholder="e.g., Where is this happening? What sounds are in the background?" />
           <button style="margin-top: 8px; width: 100%;" onclick="askFollowup()">Ask AuraLogic</button>
         </div>
       </div>
@@ -118,9 +118,7 @@
           answer: "Immediate boarding/safety alert: Hold passenger from crossing near the tracks; coordinate Platform 4 station staff for unattended bag recovery before departure."
         },
         base: {
-          timeline: [
-            ["00:00 – 00:12", "Plain ASR • 'platform 4... bag... train...'", ""]
-          ],
+          timeline: [["00:00 – 00:12", "Plain ASR • 'platform 4... bag... train...'", ""]],
           evidence: "Text-only transcript with dropped overlaps and zero ambient sound tags.",
           trace: "Baseline ASR→LLM missed speaker attribution and could not hear the approaching train horn.",
           answer: "Someone mentions a bag and a train near platform 4. Urgency and safety risk cannot be verified."
@@ -139,9 +137,7 @@
           answer: "Dispatch Priority-1 108/112 unit to the flyover near Metro; caller is in distress with active bystanders on site."
         },
         base: {
-          timeline: [
-            ["00:00 – 00:12", "Plain ASR • 'please come fast flyover metro'", ""]
-          ],
+          timeline: [["00:00 – 00:12", "Plain ASR • 'please come fast flyover metro'", ""]],
           evidence: "No siren detection, no speaker separation, no emotion cue.",
           trace: "Standard pipeline cannot distinguish panic from a routine call.",
           answer: "Caller requests someone to come near the Metro flyover."
@@ -160,9 +156,7 @@
           answer: "Escalate ticket immediately: verify UPI transaction reversal status and coach agent on active listening during billing disputes."
         },
         base: {
-          timeline: [
-            ["00:00 – 00:12", "Plain ASR • 'three times upi payment failed check'", ""]
-          ],
+          timeline: [["00:00 – 00:12", "Plain ASR • 'three times upi payment failed check'", ""]],
           evidence: "Single flattened transcript without tone or interruption tracking.",
           trace: "No acoustic or turn-taking metadata passed to the LLM.",
           answer: "Customer reported a UPI payment issue."
@@ -188,39 +182,106 @@
       render();
     }
 
-    function render(customFileName = null) {
-      const data = SCENARIOS[currentScenario][currentMode];
+    function renderData(data) {
       const tl = document.getElementById('timeline');
       tl.innerHTML = data.timeline.map(([t, label, cls]) =>
         `<div class="event ${cls}"><span>${label}</span><span class="muted">${t}</span></div>`
       ).join('');
-      const prefix = customFileName ? `[Uploaded: ${customFileName}] ` : '';
-      document.getElementById('evidence').textContent = prefix + data.evidence;
+      document.getElementById('evidence').textContent = data.evidence;
       document.getElementById('trace').textContent = data.trace;
       document.getElementById('answer').textContent = data.answer;
     }
 
-    function runAnalysis() {
+    function render(customFileName = null) {
+      const base = SCENARIOS[currentScenario][currentMode];
+      renderData({
+        timeline: base.timeline,
+        evidence: (customFileName ? `[Uploaded: ${customFileName}] ` : '') + base.evidence,
+        trace: base.trace,
+        answer: base.answer
+      });
+    }
+
+    async function runAnalysis() {
       const fileInput = document.getElementById('audioFile');
       const status = document.getElementById('status');
+      const question = document.getElementById('question').value.trim();
       const file = fileInput.files[0];
-      status.textContent = file
-        ? `Analyzing "${file.name}" through dual-stream pipeline (frontend simulation)...`
-        : 'Running pre-loaded scenario...';
-      setTimeout(() => {
-        render(file ? file.name : null);
-        status.textContent = file
-          ? `Done! Displayed simulated dual-stream timeline for "${file.name}".`
-          : 'Done!';
-      }, 450);
+
+      if (!file) {
+        status.textContent = 'Showing pre-loaded scenario.';
+        render();
+        return;
+      }
+
+      status.textContent = `Sending "${file.name}" to FastAPI backend...`;
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('mode', currentMode);
+      formData.append('question', question);
+
+      try {
+        const res = await fetch('/analyze', { method: 'POST', body: formData });
+        if (!res.ok) throw new Error('Backend error');
+        const data = await res.json();
+        renderData(data);
+        status.textContent = `Done! Analyzed "${file.name}" via live FastAPI backend.`;
+      } catch (err) {
+        render(file.name);
+        status.textContent = `FastAPI server not running — showed simulated timeline for "${file.name}". Run "python server.py" for live backend.`;
+      }
     }
 
     function askFollowup() {
-      const q = document.getElementById('question').value.trim();
-      if (!q) return;
+      const qRaw = document.getElementById('question').value.trim();
+      if (!qRaw) return;
+      const q = qRaw.toLowerCase();
       const ans = document.getElementById('answer');
-      ans.textContent = `Q: "${q}" → AuraLogic recommends immediate context-aware action using both speaker intent and background soundscape cues.`;
+
+      const replies = {
+        railway: {
+          where: "Location cue: Platform 4 (identified from Speaker 1's Telugu-English speech and PA chime).",
+          sound: "Background sounds detected (Stream B): Distant train horn (0.94 confidence), PA chime, and station crowd murmur.",
+          speaker: "2 overlapping speakers: Speaker 1 in Telugu-English ('Platform 4 ki jaldi ra, train vastundi!') and Speaker 2 in stressed Hinglish ('Bag platform me reh gaya!').",
+          action: "Immediate action: Alert Platform 4 station staff to secure the unattended bag and keep passengers clear of the tracks as the train arrives.",
+          urgency: "High urgency: An approaching train horn overlaps with distressed speech about a left-behind bag.",
+          fallback: "Based on the Railway Station timeline, Speaker 1 urges hurry to Platform 4 while Speaker 2 reports a left-behind bag during a live train horn cue."
+        },
+        emergency: {
+          where: "Location cue: Flyover near Metro (extracted from the caller's urgent speech).",
+          sound: "Background sounds detected (Stream B): Rising ambulance/police siren (0.92 confidence) and active bystander shouting.",
+          speaker: "2+ overlapping speakers: A highly distressed caller requesting 108/112 help and a background bystander giving directions.",
+          action: "Immediate action: Dispatch a Priority-1 108/112 unit to the Metro flyover immediately and keep the caller on the line.",
+          urgency: "Critical (Priority-1): Rising siren proximity combined with panic prosody confirms an active roadside emergency.",
+          fallback: "Based on the 112/108 timeline, this is an active roadside emergency near the Metro flyover with rising sirens and distressed speech."
+        },
+        support: {
+          where: "Channel cue: Live customer support call with background office chatter and hold beep.",
+          sound: "Background sounds detected (Stream B): Office chatter and a call hold beep (0.87 confidence).",
+          speaker: "2 overlapping speakers: A frustrated customer reporting 3 failed UPI payments and an agent attempting to interrupt.",
+          action: "Immediate action: Escalate to a supervisor, verify UPI transaction reversal status, and schedule a callback.",
+          urgency: "High churn/escalation risk: Repeated interruptions and negative tone indicate an unresolved billing complaint.",
+          fallback: "Based on the Support Call QA timeline, the customer is frustrated after 3 failed UPI payments and needs immediate escalation."
+        }
+      };
+
+      const s = replies[currentScenario];
+      let reply = s.fallback;
+      if (q.includes("where") || q.includes("location") || q.includes("platform") || q.includes("place")) reply = s.where;
+      else if (q.includes("sound") || q.includes("background") || q.includes("noise") || q.includes("siren") || q.includes("horn") || q.includes("ambient")) reply = s.sound;
+      else if (q.includes("speaker") || q.includes("who") || q.includes("language") || q.includes("say") || q.includes("said") || q.includes("overlap")) reply = s.speaker;
+      else if (q.includes("do") || q.includes("action") || q.includes("operator") || q.includes("next") || q.includes("should")) reply = s.action;
+      else if (q.includes("urgent") || q.includes("urgency") || q.includes("risk") || q.includes("priority") || q.includes("serious") || q.includes("emergency")) reply = s.urgency;
+
+      if (currentMode === 'base') {
+        reply = `[Baseline ASR→LLM limitation] Cannot reliably verify ambient cues or speaker overlap for "${qRaw}". Switch to AuraLogic (Dual-Stream) for grounded evidence.`;
+      }
+      ans.textContent = `Q: "${qRaw}" → ${reply}`;
     }
+
+    fetch('/health').then(r => {
+      if (r.ok) document.getElementById('backendBadge').textContent = '● Live FastAPI Backend Connected';
+    }).catch(() => {});
 
     render();
   </script>
