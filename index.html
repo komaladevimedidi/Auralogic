@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AuraLogic — PS-06 Context-Aware Audio Reasoning</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #131b31;
+      --border: #243252;
+      --text: #e8eefc;
+      --muted: #93a4c8;
+      --accent: #38bdf8;
+      --accent-2: #818cf8;
+      --ok: #34d399;
+      --warn: #fbbf24;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.5; }
+    .container { max-width: 1120px; margin: 0 auto; padding: 28px 20px 60px; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 24px; }
+    h1 { margin: 0; font-size: 1.65rem; background: linear-gradient(90deg, var(--accent), var(--accent-2)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+    .badge { padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px; font-size: 0.8rem; color: var(--muted); background: var(--panel); }
+    .grid { display: grid; grid-template-columns: 1fr 1.25fr; gap: 18px; }
+    @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
+    .card h2 { margin: 0 0 12px; font-size: 1rem; color: var(--text); }
+    .scenarios { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+    button { cursor: pointer; border-radius: 10px; border: 1px solid var(--border); background: #1a2442; color: var(--text); padding: 10px 12px; font-size: 0.9rem; transition: 0.15s ease; }
+    button:hover { border-color: var(--accent); }
+    button.active { border-color: var(--accent); background: rgba(56, 189, 248, 0.16); }
+    .btn-primary { width: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); color: #06101f; font-weight: 700; border: none; padding: 12px; margin-top: 10px; }
+    .toggle { display: flex; gap: 8px; margin-bottom: 14px; }
+    .toggle button { flex: 1; font-weight: 600; }
+    input[type="file"], input[type="text"] { width: 100%; padding: 10px; border-radius: 10px; border: 1px solid var(--border); background: #0e1529; color: var(--text); margin-top: 6px; }
+    .timeline { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+    .event { display: flex; justify-content: space-between; align-items: center; padding: 9px 12px; border-radius: 9px; background: #0e1529; border-left: 3px solid var(--accent); font-size: 0.88rem; }
+    .event.ambient { border-left-color: var(--warn); }
+    .event.fusion { border-left-color: var(--ok); }
+    .out-box { background: #0e1529; border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-top: 10px; font-size: 0.9rem; }
+    .out-label { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); font-weight: 700; margin-bottom: 4px; }
+    .muted { color: var(--muted); font-size: 0.84rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>AuraLogic — Context-Aware Audio Reasoning</h1>
+        <div class="muted">PS-06 • Hybrid Dual-Stream Pipeline (pyannote 3.1 + Whisper-large-v3-turbo + AST/BEATs → Qwen2-Audio-7B-Instruct)</div>
+      </div>
+      <div class="badge">Team AuraLogic • AICUXORA 2027</div>
+    </header>
+
+    <div class="grid">
+      <div class="card">
+        <h2>1. Choose Scenario or Upload Audio</h2>
+        <div class="scenarios">
+          <button class="active" onclick="selectScenario('railway', this)">🚆 Indian Railway Station (Overlap + Train Horn)</button>
+          <button onclick="selectScenario('emergency', this)">🚑 112 / 108 Emergency Call (Siren + Panic)</button>
+          <button onclick="selectScenario('support', this)">📞 Support Call QA (Escalation + Interruptions)</button>
+        </div>
+
+        <label class="muted">Or upload any local .wav / .mp3 clip (runs frontend simulation):</label>
+        <input type="file" id="audioFile" accept="audio/*" />
+
+        <div style="margin-top: 14px;">
+          <div class="muted" style="margin-bottom: 6px;">Pipeline Mode</div>
+          <div class="toggle">
+            <button id="modeAura" class="active" onclick="setMode('aura')">AuraLogic (Dual-Stream)</button>
+            <button id="modeBase" onclick="setMode('base')">Baseline (ASR → LLM)</button>
+          </div>
+        </div>
+
+        <button class="btn-primary" onclick="runAnalysis()">Analyze Audio</button>
+        <div id="status" class="muted" style="margin-top: 8px;"></div>
+
+        <div style="margin-top: 18px;">
+          <label class="muted">Ask a follow-up question:</label>
+          <input type="text" id="question" placeholder="e.g., What should the operator do immediately?" />
+          <button style="margin-top: 8px; width: 100%;" onclick="askFollowup()">Ask AuraLogic</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>2. Shared Timeline Fusion & Grounded Output</h2>
+        <div id="timeline" class="timeline"></div>
+
+        <div class="out-box">
+          <div class="out-label">Observed Evidence</div>
+          <div id="evidence"></div>
+        </div>
+        <div class="out-box">
+          <div class="out-label">Reasoning Trace</div>
+          <div id="trace"></div>
+        </div>
+        <div class="out-box">
+          <div class="out-label">Final Answer</div>
+          <div id="answer"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SCENARIOS = {
+      railway: {
+        aura: {
+          timeline: [
+            ["00:00 – 00:03", "Stream B • Distant train horn + PA chime (0.94)", "ambient"],
+            ["00:02 – 00:07", "Stream A • Speaker 1 (Telugu-English): 'Platform 4 ki jaldi ra, train vastundi!'", ""],
+            ["00:05 – 00:09", "Stream A • Speaker 2 (Overlap, stressed): 'Bag platform me reh gaya!'", ""],
+            ["00:09 – 00:12", "Fusion • Mapped urgent baggage alert to arriving train horn", "fusion"]
+          ],
+          evidence: "Two overlapping speakers using code-mixed Telugu-English/Hinglish detected alongside a loud train horn and PA chime.",
+          trace: "Shared Timeline Fusion linked Speaker 2's stressed tone ('bag platform me reh gaya') directly with the approaching train horn on Platform 4.",
+          answer: "Immediate boarding/safety alert: Hold passenger from crossing near the tracks; coordinate Platform 4 station staff for unattended bag recovery before departure."
+        },
+        base: {
+          timeline: [
+            ["00:00 – 00:12", "Plain ASR • 'platform 4... bag... train...'", ""]
+          ],
+          evidence: "Text-only transcript with dropped overlaps and zero ambient sound tags.",
+          trace: "Baseline ASR→LLM missed speaker attribution and could not hear the approaching train horn.",
+          answer: "Someone mentions a bag and a train near platform 4. Urgency and safety risk cannot be verified."
+        }
+      },
+      emergency: {
+        aura: {
+          timeline: [
+            ["00:00 – 00:04", "Stream B • Ambulance/police siren rising (0.92)", "ambient"],
+            ["00:02 – 00:08", "Stream A • Caller (High distress): '108 please come fast, flyover near Metro!'", ""],
+            ["00:06 – 00:10", "Stream A • Background bystander shouting directions", ""],
+            ["00:10 – 00:12", "Fusion • Priority-1 emergency triage flagged", "fusion"]
+          ],
+          evidence: "Rising siren, distressed caller prosody, and overlapping bystander instructions referencing a flyover near the Metro.",
+          trace: "Combining emotional urgency (Stream A) with rising siren proximity (Stream B) confirms an active roadside emergency.",
+          answer: "Dispatch Priority-1 108/112 unit to the flyover near Metro; caller is in distress with active bystanders on site."
+        },
+        base: {
+          timeline: [
+            ["00:00 – 00:12", "Plain ASR • 'please come fast flyover metro'", ""]
+          ],
+          evidence: "No siren detection, no speaker separation, no emotion cue.",
+          trace: "Standard pipeline cannot distinguish panic from a routine call.",
+          answer: "Caller requests someone to come near the Metro flyover."
+        }
+      },
+      support: {
+        aura: {
+          timeline: [
+            ["00:00 – 00:04", "Stream A • Customer: 'Three times UPI payment failed!' (Frustrated)", ""],
+            ["00:03 – 00:07", "Stream A • Agent overlap: 'Sir, please check...'", ""],
+            ["00:06 – 00:09", "Stream B • Office chatter + call hold beep (0.87)", "ambient"],
+            ["00:09 – 00:12", "Fusion • High churn/escalation risk detected", "fusion"]
+          ],
+          evidence: "Repeated agent-customer interruption during a failed UPI payment complaint with rising frustration and hold beep.",
+          trace: "Overlap density plus negative prosody flags a QA escalation event requiring supervisor callback.",
+          answer: "Escalate ticket immediately: verify UPI transaction reversal status and coach agent on active listening during billing disputes."
+        },
+        base: {
+          timeline: [
+            ["00:00 – 00:12", "Plain ASR • 'three times upi payment failed check'", ""]
+          ],
+          evidence: "Single flattened transcript without tone or interruption tracking.",
+          trace: "No acoustic or turn-taking metadata passed to the LLM.",
+          answer: "Customer reported a UPI payment issue."
+        }
+      }
+    };
+
+    let currentScenario = 'railway';
+    let currentMode = 'aura';
+
+    function selectScenario(key, btn) {
+      currentScenario = key;
+      document.querySelectorAll('.scenarios button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('audioFile').value = '';
+      render();
+    }
+
+    function setMode(mode) {
+      currentMode = mode;
+      document.getElementById('modeAura').classList.toggle('active', mode === 'aura');
+      document.getElementById('modeBase').classList.toggle('active', mode === 'base');
+      render();
+    }
+
+    function render(customFileName = null) {
+      const data = SCENARIOS[currentScenario][currentMode];
+      const tl = document.getElementById('timeline');
+      tl.innerHTML = data.timeline.map(([t, label, cls]) =>
+        `<div class="event ${cls}"><span>${label}</span><span class="muted">${t}</span></div>`
+      ).join('');
+      const prefix = customFileName ? `[Uploaded: ${customFileName}] ` : '';
+      document.getElementById('evidence').textContent = prefix + data.evidence;
+      document.getElementById('trace').textContent = data.trace;
+      document.getElementById('answer').textContent = data.answer;
+    }
+
+    function runAnalysis() {
+      const fileInput = document.getElementById('audioFile');
+      const status = document.getElementById('status');
+      const file = fileInput.files[0];
+      status.textContent = file
+        ? `Analyzing "${file.name}" through dual-stream pipeline (frontend simulation)...`
+        : 'Running pre-loaded scenario...';
+      setTimeout(() => {
+        render(file ? file.name : null);
+        status.textContent = file
+          ? `Done! Displayed simulated dual-stream timeline for "${file.name}".`
+          : 'Done!';
+      }, 450);
+    }
+
+    function askFollowup() {
+      const q = document.getElementById('question').value.trim();
+      if (!q) return;
+      const ans = document.getElementById('answer');
+      ans.textContent = `Q: "${q}" → AuraLogic recommends immediate context-aware action using both speaker intent and background soundscape cues.`;
+    }
+
+    render();
+  </script>
+</body>
+</html>

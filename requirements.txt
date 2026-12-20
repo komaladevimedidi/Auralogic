@@ -1,0 +1,8 @@
+gradio>=4.44.0
+torch>=2.2.0
+torchaudio>=2.2.0
+transformers>=4.45.0
+accelerate>=0.33.0
+bitsandbytes>=0.43.0
+librosa>=0.10.2
+pyannote.audio>=3.1.1
