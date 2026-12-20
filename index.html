@@ -62,8 +62,9 @@
           <button onclick="selectScenario('support', this)">📞 Support Call QA (Escalation + Interruptions)</button>
         </div>
 
-        <label class="muted">Or upload any local .wav / .mp3 clip (uses FastAPI backend when running):</label>
+        <label class="muted">Or upload any local .wav / .mp3 clip (plays audio & uses FastAPI backend when running):</label>
         <input type="file" id="audioFile" accept="audio/*" />
+        <audio id="audioPlayer" controls style="width:100%; margin-top:10px; display:none;"></audio>
 
         <div style="margin-top: 14px;">
           <div class="muted" style="margin-bottom: 6px;">Pipeline Mode</div>
@@ -167,11 +168,28 @@
     let currentScenario = 'railway';
     let currentMode = 'aura';
 
+    document.getElementById('audioFile').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      const player = document.getElementById('audioPlayer');
+      if (file) {
+        player.src = URL.createObjectURL(file);
+        player.style.display = 'block';
+      } else {
+        player.pause();
+        player.removeAttribute('src');
+        player.style.display = 'none';
+      }
+    });
+
     function selectScenario(key, btn) {
       currentScenario = key;
       document.querySelectorAll('.scenarios button').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       document.getElementById('audioFile').value = '';
+      const player = document.getElementById('audioPlayer');
+      player.pause();
+      player.removeAttribute('src');
+      player.style.display = 'none';
       render();
     }
 
